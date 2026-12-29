@@ -56,31 +56,32 @@ export class HandSmoother {
     }
 
     const dtSec = Math.max(0.004, (timestamp - prev.lastTimestamp) / 1000);
-    const smoothed: NormalizedLandmark[] = new Array(raw.length);
+    const smoothed = prev.landmarks;
+    const invDt = 1 / dtSec;
+    const speedScale = this.speedGain * 0.05;
 
     for (let i = 0; i < raw.length; i += 1) {
       const curr = raw[i];
-      const old = prev.landmarks[i];
+      const old = smoothed[i];
 
-      const delta = Math.hypot(curr.x - old.x, curr.y - old.y);
-      const velocity = delta / dtSec;
+      const dx = curr.x - old.x;
+      const dy = curr.y - old.y;
+      const velocity = Math.hypot(dx, dy) * invDt;
 
       // Adaptive cutoff: steady when still, snappy when moving fast
       const alpha = clamp(
-        this.minAlpha + velocity * this.speedGain * 0.05,
+        this.minAlpha + velocity * speedScale,
         this.minAlpha,
         this.maxAlpha
       );
 
-      smoothed[i] = {
-        x: lerp(old.x, curr.x, alpha),
-        y: lerp(old.y, curr.y, alpha),
-        z: lerp(old.z, curr.z, alpha),
-        visibility: curr.visibility,
-      };
+      old.x = lerp(old.x, curr.x, alpha);
+      old.y = lerp(old.y, curr.y, alpha);
+      old.z = lerp(old.z, curr.z, alpha);
+      old.visibility = curr.visibility;
     }
 
-    this.states.set(side, { landmarks: smoothed, lastTimestamp: timestamp });
+    prev.lastTimestamp = timestamp;
     return smoothed;
   }
 

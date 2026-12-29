@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import type { LiveTelemetry } from '../types/debug';
 import { ChevronDownIcon, DebugIcon } from './Icons';
 
@@ -7,7 +8,7 @@ interface DebugPanelProps {
   onToggleCollapse: () => void;
 }
 
-export function DebugPanel({
+export const DebugPanel = memo(function DebugPanel({
   telemetry,
   collapsed,
   onToggleCollapse,
@@ -101,4 +102,4 @@ export function DebugPanel({
       )}
     </aside>
   );
-}
+});

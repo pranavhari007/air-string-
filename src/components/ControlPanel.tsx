@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import type { CameraStatus } from '../types/debug';
 import { CameraIcon, CameraOffIcon, DebugIcon, HelpIcon, TrashIcon } from './Icons';
 
@@ -12,7 +13,7 @@ interface ControlPanelProps {
   onToggleDebug: () => void;
 }
 
-export function ControlPanel({
+export const ControlPanel = memo(function ControlPanel({
   cameraStatus,
   beamCount,
   showHelp,
@@ -79,4 +80,4 @@ export function ControlPanel({
       </nav>
     </header>
   );
-}
+});

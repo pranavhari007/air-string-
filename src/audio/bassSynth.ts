@@ -1,6 +1,16 @@
 import { clamp } from '../utils/geometry';
 import type { ActiveSynthVoice } from './guitarSynth';
 
+const BASS_BUFFER_CACHE = new Map<string, AudioBuffer>();
+const MAX_BASS_CACHE = 40;
+
+function fastTanh(x: number): number {
+  if (x <= -3) return -1;
+  if (x >= 3) return 1;
+  const x2 = x * x;
+  return (x * (27 + x2)) / (27 + 9 * x2);
+}
+
 /**
  * Generates a thick, woody Karplus-Strong bass string buffer with heavier
  * damping, controlled metallic snap on fast plucks, and accurate pitch tracking.
@@ -18,6 +28,16 @@ function createKarplusStrongBassBuffer(
   const output = buffer.getChannelData(0);
 
   const safeFreq = clamp(frequency, 32, 320);
+  const velBucket = Math.round(velocity * 5);
+  const posBucket = Math.round(pluckPosition * 4);
+  const cacheKey = `${context.sampleRate}|${Math.round(safeFreq * 2)}|${velBucket}|${posBucket}`;
+  const cached = BASS_BUFFER_CACHE.get(cacheKey);
+  if (cached) {
+    BASS_BUFFER_CACHE.delete(cacheKey);
+    BASS_BUFFER_CACHE.set(cacheKey, cached);
+    return cached;
+  }
+
   const exactPeriod = sampleRate / safeFreq;
 
   // Long sustain with low-treble damping
@@ -80,10 +100,18 @@ function createKarplusStrongBassBuffer(
   }
   const norm = peak > 0.0001 ? 1 / peak : 1;
   const drive = 1.75;
-  const tanhNorm = Math.tanh(drive);
+  const tanhNorm = fastTanh(drive);
+  const scale = norm * drive;
+  const outScale = 0.96 / tanhNorm;
   for (let i = 0; i < totalSamples; i += 1) {
-    output[i] = (Math.tanh(output[i] * norm * drive) / tanhNorm) * 0.96;
+    output[i] = fastTanh(output[i] * scale) * outScale;
   }
+
+  if (BASS_BUFFER_CACHE.size >= MAX_BASS_CACHE) {
+    const oldestKey = BASS_BUFFER_CACHE.keys().next().value;
+    if (oldestKey !== undefined) BASS_BUFFER_CACHE.delete(oldestKey);
+  }
+  BASS_BUFFER_CACHE.set(cacheKey, buffer);
 
   return buffer;
 }

@@ -17,6 +17,65 @@ export interface RenderSceneOptions {
 }
 
 const FINGERTIP_INDICES = new Set<number>([4, 8, 12, 16, 20]);
+const MAX_CURVE_POINTS = 43;
+const curveBuffer: Point2D[] = Array.from({ length: MAX_CURVE_POINTS }, () => ({ x: 0, y: 0 }));
+const hoverIntensityMap = new Map<string, number>();
+
+interface GlowSpriteCache {
+  anchor: HTMLCanvasElement;
+  pulse: HTMLCanvasElement;
+  pinchStretch: HTMLCanvasElement;
+  pinchIdle: HTMLCanvasElement;
+}
+
+let glowSprites: GlowSpriteCache | null = null;
+
+function createRadialSprite(size: number, stops: ReadonlyArray<readonly [number, string]>): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const gctx = c.getContext('2d');
+  if (gctx) {
+    const half = size * 0.5;
+    const grad = gctx.createRadialGradient(half, half, 0, half, half, half);
+    for (let i = 0; i < stops.length; i += 1) {
+      grad.addColorStop(stops[i][0], stops[i][1]);
+    }
+    gctx.fillStyle = grad;
+    gctx.fillRect(0, 0, size, size);
+  }
+  return c;
+}
+
+function getGlowSprites(): GlowSpriteCache | null {
+  if (typeof document === 'undefined') return null;
+  if (!glowSprites) {
+    glowSprites = {
+      anchor: createRadialSprite(64, [
+        [0, 'rgba(255, 255, 255, 0.95)'],
+        [0.32, 'rgba(216, 180, 254, 0.72)'],
+        [0.65, 'rgba(139, 92, 246, 0.3)'],
+        [1, 'rgba(91, 33, 182, 0)'],
+      ]),
+      pulse: createRadialSprite(64, [
+        [0, 'rgba(255, 255, 255, 0.95)'],
+        [0.4, 'rgba(216, 180, 254, 0.7)'],
+        [1, 'rgba(139, 92, 246, 0)'],
+      ]),
+      pinchStretch: createRadialSprite(72, [
+        [0, 'rgba(255, 255, 255, 0.92)'],
+        [0.45, 'rgba(192, 132, 252, 0.6)'],
+        [1, 'rgba(139, 92, 246, 0)'],
+      ]),
+      pinchIdle: createRadialSprite(56, [
+        [0, 'rgba(244, 255, 153, 0.85)'],
+        [0.45, 'rgba(184, 255, 44, 0.35)'],
+        [1, 'rgba(184, 255, 44, 0)'],
+      ]),
+    };
+  }
+  return glowSprites;
+}
 
 /**
  * Renders the complete futuristic holographic AIR GESTURE overlay:
@@ -41,16 +100,18 @@ export function renderScene({
   drawCinematicVignette(ctx, width, height);
 
   // Determine which strings have an index finger hovering close by (readiness glow)
-  const hoverIntensity = new Map<string, number>();
-  for (let h = 0; h < hands.length; h += 1) {
-    const hand = hands[h];
-    if (stretchingHands.has(hand.side)) continue;
-    for (let b = 0; b < beams.length; b += 1) {
-      const beam = beams[b];
-      const prox = pointToSegmentDistance(hand.indexTip, beam.start, beam.end);
-      if (prox.distance < PLUCK_CONFIG.NEAR_STRING_HOVER_PX) {
-        const level = 1 - prox.distance / PLUCK_CONFIG.NEAR_STRING_HOVER_PX;
-        hoverIntensity.set(beam.id, Math.max(hoverIntensity.get(beam.id) ?? 0, level));
+  hoverIntensityMap.clear();
+  if (beams.length > 0 && hands.length > 0) {
+    for (let h = 0; h < hands.length; h += 1) {
+      const hand = hands[h];
+      if (stretchingHands.has(hand.side)) continue;
+      for (let b = 0; b < beams.length; b += 1) {
+        const beam = beams[b];
+        const prox = pointToSegmentDistance(hand.indexTip, beam.start, beam.end);
+        if (prox.distance < PLUCK_CONFIG.NEAR_STRING_HOVER_PX) {
+          const level = 1 - prox.distance / PLUCK_CONFIG.NEAR_STRING_HOVER_PX;
+          hoverIntensityMap.set(beam.id, Math.max(hoverIntensityMap.get(beam.id) ?? 0, level));
+        }
       }
     }
   }
@@ -58,7 +119,7 @@ export function renderScene({
   // Draw all completed persistent virtual guitar strings
   for (let i = 0; i < beams.length; i += 1) {
     const beam = beams[i];
-    drawEnergyBeam(ctx, beam, timeSec, hoverIntensity.get(beam.id) ?? 0);
+    drawEnergyBeam(ctx, beam, timeSec, hoverIntensityMap.get(beam.id) ?? 0);
   }
 
   // Draw active two-hand beam stretch preview if both hands are pinching
@@ -101,12 +162,12 @@ function drawCinematicVignette(
   ctx.restore();
 }
 
-function sampleBeamCurve(beam: BeamString, segments: number, timeSec: number): Point2D[] {
-  const pts: Point2D[] = new Array(segments + 1);
+function sampleBeamCurve(beam: BeamString, segments: number, timeSec: number): number {
   const normal = segmentUnitNormal(beam.start, beam.end);
+  const count = Math.min(segments + 1, MAX_CURVE_POINTS);
 
-  for (let i = 0; i <= segments; i += 1) {
-    const u = i / segments;
+  for (let i = 0; i < count; i += 1) {
+    const u = i / (count - 1);
     const baseX = lerp(beam.start.x, beam.end.x, u);
     const baseY = lerp(beam.start.y, beam.end.y, u);
 
@@ -118,20 +179,19 @@ function sampleBeamCurve(beam: BeamString, segments: number, timeSec: number): P
       0.85;
 
     const total = vibDisp + shimmer;
-    pts[i] = {
-      x: baseX + normal.x * total,
-      y: baseY + normal.y * total,
-    };
+    const pt = curveBuffer[i];
+    pt.x = baseX + normal.x * total;
+    pt.y = baseY + normal.y * total;
   }
-  return pts;
+  return count;
 }
 
-function tracePolyline(ctx: CanvasRenderingContext2D, pts: ReadonlyArray<Point2D>): void {
-  if (pts.length === 0) return;
+function tracePolyline(ctx: CanvasRenderingContext2D, count: number): void {
+  if (count <= 0) return;
   ctx.beginPath();
-  ctx.moveTo(pts[0].x, pts[0].y);
-  for (let i = 1; i < pts.length; i += 1) {
-    ctx.lineTo(pts[i].x, pts[i].y);
+  ctx.moveTo(curveBuffer[0].x, curveBuffer[0].y);
+  for (let i = 1; i < count; i += 1) {
+    ctx.lineTo(curveBuffer[i].x, curveBuffer[i].y);
   }
 }
 
@@ -142,8 +202,8 @@ function drawEnergyBeam(
   hoverLevel: number
 ): void {
   const glowBoost = clamp(beam.vibration.glowBoost + hoverLevel * 0.35, 0, 1.1);
-  const segments = beam.vibration.isVibrating ? 42 : 20;
-  const curve = sampleBeamCurve(beam, segments, timeSec);
+  const segments = beam.vibration.isVibrating ? 42 : 18;
+  const pointCount = sampleBeamCurve(beam, segments, timeSec);
 
   // Subtle thickness hint: longer bass strings appear slightly thicker than short high strings
   const thicknessFactor = clamp(0.82 + beam.lengthNorm * 0.85, 0.82, 1.45);
@@ -152,47 +212,30 @@ function drawEnergyBeam(
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
-  // Layer 1: Wide violet atmospheric aura
+  // Layer 1: Wide violet atmospheric aura (additive glow without expensive shadowBlur)
   ctx.globalCompositeOperation = 'lighter';
-  const beamGrad = ctx.createLinearGradient(
-    beam.start.x,
-    beam.start.y,
-    beam.end.x,
-    beam.end.y
-  );
-  beamGrad.addColorStop(0, VISUAL_COLORS.BEAM_DEEP_VIOLET);
-  beamGrad.addColorStop(0.2, VISUAL_COLORS.BEAM_VIOLET);
-  beamGrad.addColorStop(0.5, VISUAL_COLORS.BEAM_INNER_VIOLET);
-  beamGrad.addColorStop(0.8, VISUAL_COLORS.BEAM_VIOLET);
-  beamGrad.addColorStop(1, VISUAL_COLORS.BEAM_DEEP_VIOLET);
-
-  tracePolyline(ctx, curve);
-  ctx.strokeStyle = beamGrad;
+  tracePolyline(ctx, pointCount);
+  ctx.strokeStyle = VISUAL_COLORS.BEAM_VIOLET;
   ctx.lineWidth = (18 + glowBoost * 16) * thicknessFactor;
   ctx.globalAlpha = clamp(0.22 + glowBoost * 0.24, 0.2, 0.52);
   ctx.stroke();
 
   // Layer 2: Mid violet plasma halo
-  tracePolyline(ctx, curve);
+  tracePolyline(ctx, pointCount);
   ctx.strokeStyle = VISUAL_COLORS.BEAM_INNER_VIOLET;
   ctx.lineWidth = (7.5 + glowBoost * 7.5) * thicknessFactor;
-  ctx.globalAlpha = clamp(0.42 + glowBoost * 0.32, 0.38, 0.82);
-  ctx.shadowColor = VISUAL_COLORS.BEAM_VIOLET;
-  ctx.shadowBlur = 18 + glowBoost * 24;
+  ctx.globalAlpha = clamp(0.45 + glowBoost * 0.34, 0.4, 0.84);
   ctx.stroke();
 
   // Layer 3: Intense incandescent white central core
-  tracePolyline(ctx, curve);
+  tracePolyline(ctx, pointCount);
   ctx.strokeStyle = VISUAL_COLORS.BEAM_CORE;
   ctx.lineWidth = (2.1 + glowBoost * 2.1) * thicknessFactor;
   ctx.globalAlpha = clamp(0.92 + glowBoost * 0.08, 0.9, 1);
-  ctx.shadowColor = '#f5f3ff';
-  ctx.shadowBlur = 10 + glowBoost * 14;
   ctx.stroke();
 
-  ctx.shadowBlur = 0;
-
   // Traveling energy pulses racing from the pluck intersection to both ends
+  const sprites = getGlowSprites();
   for (let i = 0; i < beam.vibration.pulses.length; i += 1) {
     const pulse = beam.vibration.pulses[i];
     const u = clamp(pulse.position, 0, 1);
@@ -200,16 +243,15 @@ function drawEnergyBeam(
     const py = lerp(beam.start.y, beam.end.y, u);
     const r = 10 + pulse.intensity * 18;
 
-    const pGrad = ctx.createRadialGradient(px, py, 0, px, py, r);
-    pGrad.addColorStop(0, `rgba(255, 255, 255, ${pulse.intensity * 0.95})`);
-    pGrad.addColorStop(0.4, `rgba(216, 180, 254, ${pulse.intensity * 0.7})`);
-    pGrad.addColorStop(1, 'rgba(139, 92, 246, 0)');
-
-    ctx.fillStyle = pGrad;
-    ctx.globalAlpha = 1;
-    ctx.beginPath();
-    ctx.arc(px, py, r, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.globalAlpha = pulse.intensity;
+    if (sprites) {
+      ctx.drawImage(sprites.pulse, px - r, py - r, r * 2, r * 2);
+    } else {
+      ctx.fillStyle = VISUAL_COLORS.BEAM_INNER_VIOLET;
+      ctx.beginPath();
+      ctx.arc(px, py, r * 0.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 
   // Particles emitted along the beam
@@ -265,9 +307,7 @@ function drawDraftBeam(
     ctx.moveTo(draft.start.x, draft.start.y);
     ctx.lineTo(draft.end.x, draft.end.y);
     ctx.strokeStyle = '#d8b4fe';
-    ctx.lineWidth = 4;
-    ctx.shadowColor = '#8b5cf6';
-    ctx.shadowBlur = 18;
+    ctx.lineWidth = 4.5;
     ctx.stroke();
     ctx.setLineDash([]);
 
@@ -310,19 +350,13 @@ function drawAnchorNode(
   timeSec: number
 ): void {
   const pulse = 1 + 0.12 * Math.sin(timeSec * 6 + point.x * 0.01);
-  const outerR = (8.5 + intensity * 4) * pulse;
-
-  const grad = ctx.createRadialGradient(point.x, point.y, 0, point.x, point.y, outerR * 1.9);
-  grad.addColorStop(0, 'rgba(255, 255, 255, 0.95)');
-  grad.addColorStop(0.32, 'rgba(216, 180, 254, 0.72)');
-  grad.addColorStop(0.65, 'rgba(139, 92, 246, 0.3)');
-  grad.addColorStop(1, 'rgba(91, 33, 182, 0)');
+  const outerR = (8.5 + intensity * 4) * pulse * 1.9;
+  const sprites = getGlowSprites();
 
   ctx.save();
-  ctx.fillStyle = grad;
-  ctx.beginPath();
-  ctx.arc(point.x, point.y, outerR * 1.9, 0, Math.PI * 2);
-  ctx.fill();
+  if (sprites) {
+    ctx.drawImage(sprites.anchor, point.x - outerR, point.y - outerR, outerR * 2, outerR * 2);
+  }
 
   ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
   ctx.lineWidth = 1.4;
@@ -384,13 +418,9 @@ function drawHandSkeleton(
 
   ctx.save();
 
-  // 1. Red skeleton connections using official MediaPipe topology
+  // 1. Red skeleton connections using official MediaPipe topology (multi-pass glow without shadowBlur)
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-  ctx.shadowColor = VISUAL_COLORS.SKELETON_GLOW;
-  ctx.shadowBlur = 10;
-  ctx.strokeStyle = VISUAL_COLORS.SKELETON_LINE;
-  ctx.lineWidth = 2.4;
 
   ctx.beginPath();
   for (let i = 0; i < HAND_CONNECTIONS.length; i += 1) {
@@ -398,35 +428,56 @@ function drawHandSkeleton(
     ctx.moveTo(pts[a].x, pts[a].y);
     ctx.lineTo(pts[b].x, pts[b].y);
   }
+
+  ctx.strokeStyle = VISUAL_COLORS.SKELETON_GLOW;
+  ctx.lineWidth = 5.4;
+  ctx.stroke();
+
+  ctx.strokeStyle = VISUAL_COLORS.SKELETON_LINE;
+  ctx.lineWidth = 2.4;
   ctx.stroke();
 
   // Subtle brighter inner filament along skeleton lines
-  ctx.shadowBlur = 0;
   ctx.strokeStyle = 'rgba(255, 130, 150, 0.45)';
   ctx.lineWidth = 0.9;
   ctx.stroke();
 
-  // 2. Neon yellow-green landmarks with soft halo glow
+  // 2. Neon yellow-green landmarks with soft halo glow (batched concentric circles, zero shadowBlur)
+  ctx.fillStyle = 'rgba(184, 255, 44, 0.28)';
+  ctx.beginPath();
+  for (let i = 0; i < pts.length; i += 1) {
+    const p = pts[i];
+    const isTip = FINGERTIP_INDICES.has(i);
+    const isControlTip = i === LANDMARK.THUMB_TIP || i === LANDMARK.INDEX_TIP;
+    const haloR = isControlTip ? 8.2 : isTip ? 6.6 : 5.2;
+    ctx.moveTo(p.x + haloR, p.y);
+    ctx.arc(p.x, p.y, haloR, 0, Math.PI * 2);
+  }
+  ctx.fill();
+
+  ctx.fillStyle = VISUAL_COLORS.LANDMARK_CORE;
+  ctx.beginPath();
   for (let i = 0; i < pts.length; i += 1) {
     const p = pts[i];
     const isTip = FINGERTIP_INDICES.has(i);
     const isControlTip = i === LANDMARK.THUMB_TIP || i === LANDMARK.INDEX_TIP;
     const radius = isControlTip ? 4.8 : isTip ? 3.8 : 3.0;
-
-    ctx.shadowColor = VISUAL_COLORS.LANDMARK_GLOW;
-    ctx.shadowBlur = isControlTip ? 14 : 9;
-    ctx.fillStyle = isTip ? VISUAL_COLORS.LANDMARK_TIP_CORE : VISUAL_COLORS.LANDMARK_CORE;
-    ctx.beginPath();
+    ctx.moveTo(p.x + radius, p.y);
     ctx.arc(p.x, p.y, radius, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Crisp bright pinpoint center
-    ctx.shadowBlur = 0;
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, isControlTip ? 1.8 : 1.2, 0, Math.PI * 2);
-    ctx.fill();
   }
+  ctx.fill();
+
+  // Crisp bright pinpoint centers
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  for (let i = 0; i < pts.length; i += 1) {
+    const p = pts[i];
+    const isControlTip = i === LANDMARK.THUMB_TIP || i === LANDMARK.INDEX_TIP;
+    const r = isControlTip ? 1.8 : 1.2;
+    ctx.moveTo(p.x + r, p.y);
+    ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+  }
+  ctx.fill();
 
   // 3. Dedicated Index Fingertip reticle (pluck cursor)
   const index = hand.indexTip;
@@ -440,21 +491,17 @@ function drawHandSkeleton(
   if (hand.isPinching) {
     const pp = hand.pinchPoint;
     const r = isStretching ? 20 : 15;
-    const grad = ctx.createRadialGradient(pp.x, pp.y, 2, pp.x, pp.y, r * 1.6);
-    if (isStretching) {
-      grad.addColorStop(0, 'rgba(255, 255, 255, 0.92)');
-      grad.addColorStop(0.45, 'rgba(192, 132, 252, 0.6)');
-      grad.addColorStop(1, 'rgba(139, 92, 246, 0)');
-    } else {
-      grad.addColorStop(0, 'rgba(244, 255, 153, 0.85)');
-      grad.addColorStop(0.45, 'rgba(184, 255, 44, 0.35)');
-      grad.addColorStop(1, 'rgba(184, 255, 44, 0)');
+    const halo = r * 1.6;
+    const sprites = getGlowSprites();
+    if (sprites) {
+      ctx.drawImage(
+        isStretching ? sprites.pinchStretch : sprites.pinchIdle,
+        pp.x - halo,
+        pp.y - halo,
+        halo * 2,
+        halo * 2
+      );
     }
-
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.arc(pp.x, pp.y, r * 1.6, 0, Math.PI * 2);
-    ctx.fill();
 
     ctx.strokeStyle = isStretching ? '#ffffff' : VISUAL_COLORS.PINCH_RING_IDLE;
     ctx.lineWidth = 1.8;

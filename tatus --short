@@ -1,0 +1,15 @@
+warning: in the working copy of 'src/App.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/audio/audioEngine.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/audio/bassSynth.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/audio/guitarSynth.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/AudioControls.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/ControlPanel.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/DebugPanel.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/HelpModal.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/StatusIndicator.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/components/WebcamView.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/engine/canvasRenderer.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/engine/handSmoothing.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/hooks/useGestureDetection.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/hooks/useHandTracking.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vite.config.ts', LF will be replaced by CRLF the next time Git touches it

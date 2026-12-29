@@ -1,5 +1,5 @@
-import type { AudioSnapshot, InstrumentMode } from '../types/audio';
-import type { NoteInfo } from '../types/audio';
+import { memo } from 'react';
+import type { AudioSnapshot, InstrumentMode, NoteInfo } from '../types/audio';
 import { VolumeIcon, VolumeMuteIcon, WaveIcon } from './Icons';
 
 interface AudioControlsProps {
@@ -15,7 +15,7 @@ interface AudioControlsProps {
   onEnableAudio: () => void;
 }
 
-export function AudioControls({
+export const AudioControls = memo(function AudioControls({
   audio,
   lastNote,
   lastFrequency,
@@ -134,4 +134,4 @@ export function AudioControls({
       )}
     </aside>
   );
-}
+});

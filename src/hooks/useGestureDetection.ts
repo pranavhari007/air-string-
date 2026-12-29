@@ -1,4 +1,3 @@
-import type { HandLandmarkerResult } from '@mediapipe/tasks-vision';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { audioEngine } from '../audio/audioEngine';
 import { PluckDetector } from '../audio/pluckDetector';
@@ -9,7 +8,7 @@ import { PinchDetector } from '../engine/pinchDetection';
 import type { InstrumentMode, NoteInfo } from '../types/audio';
 import type { PluckEvent } from '../types/beam';
 import type { DebugLogEntry, LiveTelemetry } from '../types/debug';
-import type { HandSide, TrackedHand } from '../types/hand';
+import type { BoundingBox, HandSide, NormalizedLandmark, TrackedHand } from '../types/hand';
 import { DEBUG_CONFIG, LANDMARK } from '../utils/constants';
 import {
   clamp,
@@ -17,6 +16,7 @@ import {
   computeVideoCoverTransform,
   mapLandmarkToMirroredCanvas,
 } from '../utils/geometry';
+import type { HandDetectionOutput, LandmarkerLiteResult } from './useHandTracking';
 
 export interface UseGestureDetectionOptions {
   videoRef: React.RefObject<HTMLVideoElement | null>;
@@ -24,7 +24,7 @@ export interface UseGestureDetectionOptions {
   isCameraActive: boolean;
   isTrackingReady: boolean;
   instrumentMode: InstrumentMode;
-  detectForVideo: (video: HTMLVideoElement, timestampMs: number) => HandLandmarkerResult | null;
+  detectForVideo: (video: HTMLVideoElement, timestampMs: number) => HandDetectionOutput;
   onTelemetry: (snapshot: LiveTelemetry) => void;
 }
 
@@ -39,13 +39,61 @@ function formatClock(): string {
   return d.toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
 }
 
+function computeMirroredNormalizedBbox(
+  landmarks: ReadonlyArray<NormalizedLandmark>
+): BoundingBox {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (let i = 0; i < landmarks.length; i += 1) {
+    const mx = 1 - landmarks[i].x;
+    const my = landmarks[i].y;
+    if (mx < minX) minX = mx;
+    if (my < minY) minY = my;
+    if (mx > maxX) maxX = mx;
+    if (my > maxY) maxY = my;
+  }
+  const width = Math.max(0, maxX - minX);
+  const height = Math.max(0, maxY - minY);
+  return {
+    minX,
+    minY,
+    maxX,
+    maxY,
+    width,
+    height,
+    diagonal: Math.hypot(width, height),
+  };
+}
+
+function computeAdaptiveDetectInterval(
+  avgInferenceMs: number,
+  idleLong: boolean,
+  isWorker: boolean
+): number {
+  if (idleLong) return Math.max(95, avgInferenceMs * 1.4);
+  if (isWorker) {
+    // Leave GPU/CPU headroom between worker dispatches so main-thread rAF stays smooth
+    if (avgInferenceMs <= 16) return 20;
+    if (avgInferenceMs <= 30) return 33;
+    if (avgInferenceMs <= 55) return 50;
+    return 66;
+  }
+  if (avgInferenceMs <= 14) return 16;
+  if (avgInferenceMs <= 26) return 32;
+  if (avgInferenceMs <= 45) return 50;
+  if (avgInferenceMs <= 75) return 75;
+  return 100;
+}
+
 /**
  * Resolves two detected hands into distinct 'Left' / 'Right' slots adjusted
  * for the horizontally mirrored webcam feed. Handles the real-world MediaPipe
  * case where both hands briefly report the same handedness label by falling
  * back to screen X ordering.
  */
-function assignDistinctHandSides(result: HandLandmarkerResult): HandSide[] {
+function assignDistinctHandSides(result: LandmarkerLiteResult): HandSide[] {
   const count = result.landmarks.length;
   if (count === 0) return [];
 
@@ -89,6 +137,8 @@ export function useGestureDetection({
   const currentFpsRef = useRef<number>(0);
   const logSeqRef = useRef<number>(1);
   const logsRef = useRef<DebugLogEntry[]>([]);
+  const lastEmittedKeyRef = useRef<string>('');
+  const idleCanvasPaintedRef = useRef<boolean>(false);
 
   const lastNoteRef = useRef<NoteInfo | null>(null);
   const lastFreqRef = useRef<number | null>(null);
@@ -152,7 +202,7 @@ export function useGestureDetection({
       lastPluckLabel: lastPluckLabelRef.current,
       isPlucking,
       isStretching: isStretchingRef.current,
-      logs: logsRef.current.slice(),
+      logs: logsRef.current,
     };
   }, []);
 
@@ -161,8 +211,14 @@ export function useGestureDetection({
       if (!force && now - lastTelemetryEmitRef.current < DEBUG_CONFIG.UI_REFRESH_MS) {
         return;
       }
+      const snap = getTelemetrySnapshot();
+      const key = `${snap.fps}|${snap.handsCount}|${snap.leftPinching}|${snap.rightPinching}|${snap.beamCount}|${snap.stringCount}|${snap.audioStatus}|${snap.instrumentMode}|${snap.lastPluckTime}|${snap.isPlucking}|${snap.isStretching}|${logSeqRef.current}`;
+      if (!force && key === lastEmittedKeyRef.current) {
+        return;
+      }
+      lastEmittedKeyRef.current = key;
       lastTelemetryEmitRef.current = now;
-      onTelemetryRef.current(getTelemetrySnapshot());
+      onTelemetryRef.current(snap);
     },
     [getTelemetrySnapshot]
   );
@@ -196,13 +252,14 @@ export function useGestureDetection({
       const rect = canvas.parentElement?.getBoundingClientRect();
       const width = rect && rect.width > 0 ? rect.width : window.innerWidth;
       const height = rect && rect.height > 0 ? rect.height : window.innerHeight;
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
       canvas.width = Math.max(1, Math.floor(width * dpr));
       canvas.height = Math.max(1, Math.floor(height * dpr));
       canvas.style.width = `${width}px`;
       canvas.style.height = `${height}px`;
       viewportRef.current = { width, height };
       beamEngineRef.current.setViewport(width, height);
+      idleCanvasPaintedRef.current = false;
     };
 
     resize();
@@ -221,12 +278,35 @@ export function useGestureDetection({
     };
   }, [canvasRef]);
 
-  // Main real-time requestAnimationFrame loop (decoupled from React renders)
+  // Main real-time requestAnimationFrame loop (decoupled from React renders & adaptive to MediaPipe speed)
   useEffect(() => {
     lastFrameTimeRef.current = performance.now();
     fpsWindowStartRef.current = lastFrameTimeRef.current;
 
+    let lastDetectAt = -Infinity;
+    let avgInferenceMs = 16;
+    let lastHandSeenAt = performance.now();
+    let cachedTrackedHands: TrackedHand[] = [];
+    let isWorkerMode = true;
+    const presentSides = new Set<HandSide>();
+
+    const onVisibilityChange = () => {
+      if (!document.hidden) {
+        const now = performance.now();
+        lastFrameTimeRef.current = now;
+        fpsFramesRef.current = 0;
+        fpsWindowStartRef.current = now;
+        idleCanvasPaintedRef.current = false;
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
     const tick = (now: number) => {
+      if (document.hidden) {
+        rafRef.current = requestAnimationFrame(tick);
+        return;
+      }
+
       const canvas = canvasRef.current;
       const video = videoRef.current;
       const dtSec = clamp((now - lastFrameTimeRef.current) / 1000, 0.001, 0.05);
@@ -241,71 +321,112 @@ export function useGestureDetection({
         fpsWindowStartRef.current = now;
       }
 
-      const trackedHands: TrackedHand[] = [];
-      const presentSides = new Set<HandSide>();
-
       const { width, height } = viewportRef.current;
+      const canTrack =
+        Boolean(video) &&
+        isCameraActiveRef.current &&
+        isTrackingReadyRef.current &&
+        (video?.readyState ?? 0) >= 2;
 
-      if (video && isCameraActiveRef.current && isTrackingReadyRef.current && video.readyState >= 2) {
-        const result = detectForVideoRef.current(video, now);
-        if (result && result.landmarks.length > 0) {
-          const sides = assignDistinctHandSides(result);
-          const transform = computeVideoCoverTransform(
-            video.videoWidth,
-            video.videoHeight,
-            width,
-            height
-          );
+      let trackedHands = cachedTrackedHands;
+      let ranDetectionThisFrame = false;
 
-          for (let i = 0; i < result.landmarks.length; i += 1) {
-            const side = sides[i];
-            const rawLandmarks = result.landmarks[i];
-            const confidence = result.handednesses?.[i]?.[0]?.score ?? 0.8;
+      if (!canTrack) {
+        if (cachedTrackedHands.length > 0) {
+          cachedTrackedHands = [];
+          trackedHands = cachedTrackedHands;
+        }
+        presentSides.clear();
+      } else if (video) {
+        const idleLong = cachedTrackedHands.length === 0 && now - lastHandSeenAt > 1200;
+        const detectIntervalMs = computeAdaptiveDetectInterval(avgInferenceMs, idleLong, isWorkerMode);
 
-            const smoothedNorm = smootherRef.current.smooth(side, rawLandmarks, now);
-            const canvasPts = smoothedNorm.map((lm) =>
-              mapLandmarkToMirroredCanvas(lm, transform)
-            );
-            const bbox = computeBoundingBox(canvasPts);
-            const normalizedBbox = computeBoundingBox(
-              smoothedNorm.map((lm) => ({ x: 1 - lm.x, y: lm.y }))
-            );
+        // In worker mode, always poll cheaply for completed results, but gate new dispatches
+        // by detectIntervalMs via lastDispatchAt inside this loop.
+        if (isWorkerMode || now - lastDetectAt >= detectIntervalMs) {
+          const canDispatchWorker = !isWorkerMode || now - lastDetectAt >= detectIntervalMs;
+          const detection = canDispatchWorker
+            ? detectForVideoRef.current(video, now)
+            : { result: null, inferenceMs: avgInferenceMs, ranInference: false, isWorker: true };
+          isWorkerMode = detection.isWorker;
+          if (detection.ranInference) {
+            avgInferenceMs = avgInferenceMs * 0.72 + detection.inferenceMs * 0.28;
+            lastDetectAt = now;
+            ranDetectionThisFrame = true;
+          }
 
-            const thumbTip = canvasPts[LANDMARK.THUMB_TIP];
-            const indexTip = canvasPts[LANDMARK.INDEX_TIP];
-            const pinchInfo = pinchDetectorRef.current.updateHand(
-              side,
-              thumbTip,
-              indexTip,
-              bbox,
-              now
-            );
+          const result = detection.result;
+          if (ranDetectionThisFrame || !isWorkerMode) {
+            presentSides.clear();
 
-            presentSides.add(side);
+            if (result && result.landmarks.length > 0) {
+              lastHandSeenAt = now;
+              const nextHands: TrackedHand[] = [];
+              const sides = assignDistinctHandSides(result);
+              const transform = computeVideoCoverTransform(
+                video.videoWidth,
+                video.videoHeight,
+                width,
+                height
+              );
 
-            trackedHands.push({
-              side,
-              confidence,
-              landmarks: canvasPts,
-              normalizedLandmarks: smoothedNorm,
-              bbox,
-              normalizedBbox,
-              thumbTip,
-              indexTip,
-              pinchPoint: pinchInfo.pinchPoint ?? {
-                x: (thumbTip.x + indexTip.x) * 0.5,
-                y: (thumbTip.y + indexTip.y) * 0.5,
-              },
-              pinchDistance: pinchInfo.distance,
-              isPinching: pinchInfo.isPinching,
-              lastSeenAt: now,
-            });
+              for (let i = 0; i < result.landmarks.length; i += 1) {
+                const side = sides[i];
+                const rawLandmarks = result.landmarks[i];
+                const confidence = result.handednesses?.[i]?.[0]?.score ?? 0.8;
+
+                const smoothedNorm = smootherRef.current.smooth(side, rawLandmarks, now);
+                const canvasPts = smoothedNorm.map((lm) =>
+                  mapLandmarkToMirroredCanvas(lm, transform)
+                );
+                const bbox = computeBoundingBox(canvasPts);
+                const normalizedBbox = computeMirroredNormalizedBbox(smoothedNorm);
+
+                const thumbTip = canvasPts[LANDMARK.THUMB_TIP];
+                const indexTip = canvasPts[LANDMARK.INDEX_TIP];
+                const pinchInfo = pinchDetectorRef.current.updateHand(
+                  side,
+                  thumbTip,
+                  indexTip,
+                  bbox,
+                  now
+                );
+
+                presentSides.add(side);
+
+                nextHands.push({
+                  side,
+                  confidence,
+                  landmarks: canvasPts,
+                  normalizedLandmarks: smoothedNorm,
+                  bbox,
+                  normalizedBbox,
+                  thumbTip,
+                  indexTip,
+                  pinchPoint: pinchInfo.pinchPoint ?? {
+                    x: (thumbTip.x + indexTip.x) * 0.5,
+                    y: (thumbTip.y + indexTip.y) * 0.5,
+                  },
+                  pinchDistance: pinchInfo.distance,
+                  isPinching: pinchInfo.isPinching,
+                  lastSeenAt: now,
+                });
+              }
+
+              cachedTrackedHands = nextHands;
+              trackedHands = nextHands;
+            } else if (ranDetectionThisFrame || cachedTrackedHands.length > 0) {
+              cachedTrackedHands = [];
+              trackedHands = cachedTrackedHands;
+            }
           }
         }
       }
 
-      pinchDetectorRef.current.markMissingHands(presentSides, now);
-      smootherRef.current.prune(presentSides, now);
+      if (!canTrack || ranDetectionThisFrame) {
+        pinchDetectorRef.current.markMissingHands(presentSides, now);
+        smootherRef.current.prune(presentSides, now);
+      }
       currentHandsCountRef.current = trackedHands.length;
 
       const pinchState = pinchDetectorRef.current.getState();
@@ -337,9 +458,9 @@ export function useGestureDetection({
         shouldForceEmit = true;
       }
 
-      // Real-time finger pluck detection across all completed virtual strings
+      // Real-time finger pluck detection across all completed virtual strings (only on fresh detection)
       const beams = beamEngineRef.current.getBeams();
-      if (beams.length > 0 && trackedHands.length > 0) {
+      if (ranDetectionThisFrame && beams.length > 0 && trackedHands.length > 0) {
         const plucks: PluckEvent[] = pluckDetectorRef.current.detect(
           trackedHands,
           beams,
@@ -381,8 +502,9 @@ export function useGestureDetection({
         }
       }
 
-      // Render holographic overlay at crisp devicePixelRatio
-      if (canvas) {
+      // Render holographic overlay (skip redundant clear+vignette when stage is completely idle)
+      const isStageIdle = trackedHands.length === 0 && beams.length === 0 && !beamUpdate.draft;
+      if (canvas && (!isStageIdle || !idleCanvasPaintedRef.current)) {
         const ctx = canvas.getContext('2d');
         if (ctx) {
           const dpr = canvas.width / Math.max(1, width);
@@ -397,6 +519,7 @@ export function useGestureDetection({
             draft: beamUpdate.draft,
             stretchingHands: beamUpdate.stretchingHands,
           });
+          idleCanvasPaintedRef.current = isStageIdle;
         }
       }
 
@@ -407,6 +530,7 @@ export function useGestureDetection({
     rafRef.current = requestAnimationFrame(tick);
 
     return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       if (rafRef.current !== null) {
         cancelAnimationFrame(rafRef.current);
         rafRef.current = null;

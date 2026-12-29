@@ -274,11 +274,9 @@ export class AudioEngine {
             });
 
       this.activeVoices.add(voice);
-      this.emit();
 
       void voice.ended.then(() => {
         this.activeVoices.delete(voice);
-        this.emit();
       });
 
       return true;

@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import type { AudioEngineStatus } from '../types/audio';
 import type { CameraStatus, TrackingStatus } from '../types/debug';
 
@@ -12,7 +13,7 @@ interface StatusIndicatorProps {
   isPlucking: boolean;
 }
 
-export function StatusIndicator({
+export const StatusIndicator = memo(function StatusIndicator({
   cameraStatus,
   trackingStatus,
   audioStatus,
@@ -87,4 +88,4 @@ export function StatusIndicator({
       )}
     </div>
   );
-}
+});

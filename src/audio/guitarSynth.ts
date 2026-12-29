@@ -5,6 +5,16 @@ export interface ActiveSynthVoice {
   ended: Promise<void>;
 }
 
+const GUITAR_BUFFER_CACHE = new Map<string, AudioBuffer>();
+const MAX_BUFFER_CACHE = 40;
+
+function fastTanh(x: number): number {
+  if (x <= -3) return -1;
+  if (x >= 3) return 1;
+  const x2 = x * x;
+  return (x * (27 + x2)) / (27 + 9 * x2);
+}
+
 /**
  * Generates a realistic plucked guitar string buffer using the Karplus-Strong
  * physical modeling algorithm with fractional delay tuning, pluck-position
@@ -23,6 +33,16 @@ function createKarplusStrongGuitarBuffer(
   const output = buffer.getChannelData(0);
 
   const safeFreq = clamp(frequency, 60, 1400);
+  const velBucket = Math.round(velocity * 5);
+  const posBucket = Math.round(pluckPosition * 4);
+  const cacheKey = `${context.sampleRate}|${Math.round(safeFreq * 2)}|${velBucket}|${posBucket}`;
+  const cached = GUITAR_BUFFER_CACHE.get(cacheKey);
+  if (cached) {
+    GUITAR_BUFFER_CACHE.delete(cacheKey);
+    GUITAR_BUFFER_CACHE.set(cacheKey, cached);
+    return cached;
+  }
+
   const exactPeriod = sampleRate / safeFreq;
 
   // Subtle damping coefficient for realistic wooden guitar treble roll-off
@@ -97,10 +117,18 @@ function createKarplusStrongGuitarBuffer(
   }
   const norm = peak > 0.0001 ? 1 / peak : 1;
   const drive = 1.9;
-  const tanhNorm = Math.tanh(drive);
+  const tanhNorm = fastTanh(drive);
+  const scale = norm * drive;
+  const outScale = 0.96 / tanhNorm;
   for (let i = 0; i < totalSamples; i += 1) {
-    output[i] = (Math.tanh(output[i] * norm * drive) / tanhNorm) * 0.96;
+    output[i] = fastTanh(output[i] * scale) * outScale;
   }
+
+  if (GUITAR_BUFFER_CACHE.size >= MAX_BUFFER_CACHE) {
+    const oldestKey = GUITAR_BUFFER_CACHE.keys().next().value;
+    if (oldestKey !== undefined) GUITAR_BUFFER_CACHE.delete(oldestKey);
+  }
+  GUITAR_BUFFER_CACHE.set(cacheKey, buffer);
 
   return buffer;
 }

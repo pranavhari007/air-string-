@@ -1,10 +1,11 @@
+import { memo } from 'react';
 import { CloseIcon } from './Icons';
 
 interface HelpModalProps {
   onClose: () => void;
 }
 
-export function HelpModal({ onClose }: HelpModalProps) {
+export const HelpModal = memo(function HelpModal({ onClose }: HelpModalProps) {
   return (
     <div className="help-popover glass-panel" role="dialog" aria-label="Gesture instructions">
       <div className="help-header">
@@ -47,4 +48,4 @@ export function HelpModal({ onClose }: HelpModalProps) {
       </ul>
     </div>
   );
-}
+});

@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import type { CameraStatus, TrackingStatus } from '../types/debug';
 import { AlertIcon, CameraOffIcon, RefreshIcon } from './Icons';
 
@@ -12,7 +13,7 @@ interface WebcamViewProps {
   onRetryTracking: () => void;
 }
 
-export function WebcamView({
+export const WebcamView = memo(function WebcamView({
   videoRef,
   canvasRef,
   cameraStatus,
@@ -90,4 +91,4 @@ export function WebcamView({
       )}
     </div>
   );
-}
+});

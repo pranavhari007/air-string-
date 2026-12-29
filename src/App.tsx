@@ -157,6 +157,17 @@ export default function App() {
     void camera.toggleCamera();
   }, [camera]);
 
+  const handleToggleHelp = useCallback(() => setShowHelp((v) => !v), []);
+  const handleCloseHelp = useCallback(() => setShowHelp(false), []);
+  const handleToggleDebug = useCallback(() => setShowDebug((v) => !v), []);
+  const handleToggleDebugCollapse = useCallback(() => setDebugCollapsed((v) => !v), []);
+  const handleEnableAudioClick = useCallback(() => {
+    void handleEnableAudio();
+  }, [handleEnableAudio]);
+  const handleStartClick = useCallback(() => {
+    void handleStartPlaying();
+  }, [handleStartPlaying]);
+
   return (
     <main className="app-shell">
       <WebcamView
@@ -177,8 +188,8 @@ export default function App() {
         showDebug={showDebug}
         onClearAll={clearAllBeams}
         onToggleCamera={handleToggleCamera}
-        onToggleHelp={() => setShowHelp((v) => !v)}
-        onToggleDebug={() => setShowDebug((v) => !v)}
+        onToggleHelp={handleToggleHelp}
+        onToggleDebug={handleToggleDebug}
       />
 
       <AudioControls
@@ -191,7 +202,7 @@ export default function App() {
         onVolumeChange={handleVolumeChange}
         onModeChange={handleModeChange}
         onToggleReverb={handleToggleReverb}
-        onEnableAudio={() => void handleEnableAudio()}
+        onEnableAudio={handleEnableAudioClick}
       />
 
       <StatusIndicator
@@ -209,18 +220,18 @@ export default function App() {
         <DebugPanel
           telemetry={telemetry}
           collapsed={debugCollapsed}
-          onToggleCollapse={() => setDebugCollapsed((v) => !v)}
+          onToggleCollapse={handleToggleDebugCollapse}
         />
       )}
 
-      {showHelp && <HelpModal onClose={() => setShowHelp(false)} />}
+      {showHelp && <HelpModal onClose={handleCloseHelp} />}
 
       {!hasStarted && (
         <StartScreen
           cameraStatus={camera.status}
           trackingStatus={tracking.status}
           audioError={audioSnapshot.error}
-          onStart={() => void handleStartPlaying()}
+          onStart={handleStartClick}
         />
       )}
     </main>
