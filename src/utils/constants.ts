@@ -48,20 +48,23 @@ export const LANDMARK = {
 
 /** Normalized pinch distance hysteresis thresholds (relative to hand bounding-box diagonal) */
 export const PINCH_CONFIG = {
-  ACTIVATE_THRESHOLD: 0.24,
-  RELEASE_THRESHOLD: 0.34,
-  MIN_HOLD_MS: 35,
-  TRACKING_LOSS_GRACE_MS: 350,
+  ACTIVATE_THRESHOLD: 0.21,
+  RELEASE_THRESHOLD: 0.33,
+  CONFIRM_HOLD_MS: 110,
+  MIN_HOLD_MS: 45,
+  MIN_CONFIDENCE: 0.5,
+  TRACKING_LOSS_GRACE_MS: 220,
 } as const;
 
 /** Beam creation & persistence configuration */
 export const BEAM_CONFIG = {
   MIN_STRETCH_PX: 70,
+  MIN_STRETCH_HOLD_MS: 120,
   MIN_LENGTH_NORM: 0.06,
   MAX_LENGTH_NORM: 0.72,
   DUPLICATE_DISTANCE_PX: 26,
   MAX_BEAMS: 16,
-  COMMIT_SETTLE_MS: 120,
+  COMMIT_SETTLE_MS: 160,
 } as const;
 
 /** Real-time pluck detection tuning */

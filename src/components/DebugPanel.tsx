@@ -52,13 +52,21 @@ export const DebugPanel = memo(function DebugPanel({
             <div className="debug-stat">
               <span>L Pinch</span>
               <strong className={telemetry.leftPinching ? 'is-on' : ''}>
-                {telemetry.leftPinching ? 'ACTIVE' : 'OPEN'}
+                {telemetry.leftPinching
+                  ? `PINCH (${Math.round(telemetry.leftPinchConfidence * 100)}%)`
+                  : telemetry.leftGesturePhase === 'confirming'
+                    ? `HOLD (${Math.round(telemetry.leftPinchConfidence * 100)}%)`
+                    : `OPEN (${Math.round(telemetry.leftPinchConfidence * 100)}%)`}
               </strong>
             </div>
             <div className="debug-stat">
               <span>R Pinch</span>
               <strong className={telemetry.rightPinching ? 'is-on' : ''}>
-                {telemetry.rightPinching ? 'ACTIVE' : 'OPEN'}
+                {telemetry.rightPinching
+                  ? `PINCH (${Math.round(telemetry.rightPinchConfidence * 100)}%)`
+                  : telemetry.rightGesturePhase === 'confirming'
+                    ? `HOLD (${Math.round(telemetry.rightPinchConfidence * 100)}%)`
+                    : `OPEN (${Math.round(telemetry.rightPinchConfidence * 100)}%)`}
               </strong>
             </div>
             <div className="debug-stat">

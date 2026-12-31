@@ -191,6 +191,10 @@ export function useGestureDetection({
       handsCount: currentHandsCountRef.current,
       leftPinching: pinch.Left.isPinching,
       rightPinching: pinch.Right.isPinching,
+      leftGesturePhase: pinch.Left.phase,
+      rightGesturePhase: pinch.Right.phase,
+      leftPinchConfidence: pinch.Left.pinchConfidence,
+      rightPinchConfidence: pinch.Right.pinchConfidence,
       beamCount: beams.length,
       stringCount: beams.filter((b) => b.active).length,
       audioStatus: audioEngine.getStatus(),
@@ -212,7 +216,7 @@ export function useGestureDetection({
         return;
       }
       const snap = getTelemetrySnapshot();
-      const key = `${snap.fps}|${snap.handsCount}|${snap.leftPinching}|${snap.rightPinching}|${snap.beamCount}|${snap.stringCount}|${snap.audioStatus}|${snap.instrumentMode}|${snap.lastPluckTime}|${snap.isPlucking}|${snap.isStretching}|${logSeqRef.current}`;
+      const key = `${snap.fps}|${snap.handsCount}|${snap.leftPinching}|${snap.rightPinching}|${snap.leftGesturePhase}|${snap.rightGesturePhase}|${Math.round(snap.leftPinchConfidence * 100)}|${Math.round(snap.rightPinchConfidence * 100)}|${snap.beamCount}|${snap.stringCount}|${snap.audioStatus}|${snap.instrumentMode}|${snap.lastPluckTime}|${snap.isPlucking}|${snap.isStretching}|${logSeqRef.current}`;
       if (!force && key === lastEmittedKeyRef.current) {
         return;
       }
@@ -389,7 +393,8 @@ export function useGestureDetection({
                   thumbTip,
                   indexTip,
                   bbox,
-                  now
+                  now,
+                  confidence
                 );
 
                 presentSides.add(side);

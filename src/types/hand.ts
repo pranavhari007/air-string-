@@ -49,8 +49,12 @@ export interface TrackedHand {
   lastSeenAt: number;
 }
 
+export type PinchGesturePhase = 'open' | 'confirming' | 'pinching';
+
 export interface PinchHandState {
   isPinching: boolean;
+  phase: PinchGesturePhase;
+  pinchConfidence: number;
   distance: number;
   pinchPoint: Point2D | null;
   lastChangedAt: number;

@@ -125,6 +125,7 @@ export class BeamEngine {
         now - right.lastSeenAt > PINCH_CONFIG.TRACKING_LOSS_GRACE_MS;
 
       const cooldownOk = now - this.lastCommitAt >= BEAM_CONFIG.COMMIT_SETTLE_MS;
+      const heldLongEnough = now - candidate.startedAt >= BEAM_CONFIG.MIN_STRETCH_HOLD_MS;
       const isDuplicate = this.beams.some((existing) =>
         areSegmentsNearDuplicate(
           existing.start,
@@ -135,7 +136,13 @@ export class BeamEngine {
         )
       );
 
-      if (candidate.isValidLength && cooldownOk && !isDuplicate && !lostBothRecently) {
+      if (
+        candidate.isValidLength &&
+        heldLongEnough &&
+        cooldownOk &&
+        !isDuplicate &&
+        !lostBothRecently
+      ) {
         const beam: BeamString = {
           id: `string-${this.nextId}`,
           start: { x: candidate.start.x, y: candidate.start.y },

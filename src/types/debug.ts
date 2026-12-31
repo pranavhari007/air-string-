@@ -1,4 +1,5 @@
 import type { AudioEngineStatus, InstrumentMode, NoteInfo } from './audio';
+import type { PinchGesturePhase } from './hand';
 
 export type CameraStatus =
   | 'idle'
@@ -22,6 +23,10 @@ export interface LiveTelemetry {
   handsCount: number;
   leftPinching: boolean;
   rightPinching: boolean;
+  leftGesturePhase: PinchGesturePhase;
+  rightGesturePhase: PinchGesturePhase;
+  leftPinchConfidence: number;
+  rightPinchConfidence: number;
   beamCount: number;
   stringCount: number;
   audioStatus: AudioEngineStatus;

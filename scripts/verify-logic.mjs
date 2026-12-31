@@ -62,35 +62,101 @@ const fakeBox = computeBoundingBox([
   { x: 200, y: 200 },
 ]);
 
-test('Pinch detection hysteresis prevents flickering', () => {
+test('Pinch detection requires sustained confirmation & hysteresis prevents flickering', () => {
   const detector = new PinchDetector();
-  // Diagonal = ~282.84px
-  // Normalized 0.30 is between ACTIVATE (0.24) and RELEASE (0.34)
   const diag = fakeBox.diagonal;
-  let s = detector.updateHand('Left', { x: 0, y: 0 }, { x: diag * 0.30, y: 0 }, fakeBox, 100);
-  assert.equal(s.isPinching, false, 'Should NOT activate above activate threshold');
+  const confirmWait = PINCH_CONFIG.CONFIRM_HOLD_MS + 15;
 
-  // Drop below activate threshold (0.18)
-  s = detector.updateHand('Left', { x: 0, y: 0 }, { x: diag * 0.18, y: 0 }, fakeBox, 200);
-  assert.equal(s.isPinching, true, 'Should activate below activate threshold');
+  // Scenario A & B: Open palm / normal movement above activate threshold -> never activates
+  let s = detector.updateHand('Left', { x: 0, y: 0 }, { x: diag * 0.45, y: 0 }, fakeBox, 100);
+  assert.equal(s.isPinching, false);
+  assert.equal(s.phase, 'open');
 
-  // Move to hysteresis deadband (0.30) — MUST remain pinched!
-  s = detector.updateHand('Left', { x: 0, y: 0 }, { x: diag * 0.30, y: 0 }, fakeBox, 300);
+  // Normalized 0.30 is between ACTIVATE (0.21) and RELEASE (0.33) -> should NOT activate
+  s = detector.updateHand('Left', { x: 0, y: 0 }, { x: diag * 0.30, y: 0 }, fakeBox, 150);
+  assert.equal(s.isPinching, false);
+
+  // Scenario C & E: Brief tapping / thumb approaching index briefly (< CONFIRM_HOLD_MS) -> MUST NOT activate
+  s = detector.updateHand('Left', { x: 0, y: 0 }, { x: diag * 0.16, y: 0 }, fakeBox, 200);
+  assert.equal(s.isPinching, false, 'Single-frame proximity must NOT activate pinch');
+  assert.equal(s.phase, 'confirming');
+  s = detector.updateHand('Left', { x: 0, y: 0 }, { x: diag * 0.16, y: 0 }, fakeBox, 240);
+  assert.equal(s.isPinching, false, 'Brief proximity under confirmHoldMs must NOT activate');
+  // Fingers separate -> resets confirmation timer
+  s = detector.updateHand('Left', { x: 0, y: 0 }, { x: diag * 0.38, y: 0 }, fakeBox, 270);
+  assert.equal(s.isPinching, false);
+  assert.equal(s.phase, 'open');
+
+  // Low-confidence tracking spike -> MUST NOT activate
+  s = detector.updateHand('Left', { x: 0, y: 0 }, { x: diag * 0.12, y: 0 }, fakeBox, 300, 0.25);
+  assert.equal(s.isPinching, false);
+  s = detector.updateHand('Left', { x: 0, y: 0 }, { x: diag * 0.12, y: 0 }, fakeBox, 500, 0.25);
+  assert.equal(s.isPinching, false, 'Low-confidence hand must NOT trigger pinch');
+
+  // Scenario F: Intentional sustained pinch >= CONFIRM_HOLD_MS -> MUST activate
+  s = detector.updateHand('Left', { x: 0, y: 0 }, { x: diag * 0.16, y: 0 }, fakeBox, 600, 0.92);
+  assert.equal(s.isPinching, false);
+  s = detector.updateHand('Left', { x: 0, y: 0 }, { x: diag * 0.16, y: 0 }, fakeBox, 600 + confirmWait, 0.92);
+  assert.equal(s.isPinching, true, 'Sustained intentional pinch must activate');
+  assert.equal(s.phase, 'pinching');
+
+  // Move to hysteresis deadband (0.28) — MUST remain pinched!
+  s = detector.updateHand('Left', { x: 0, y: 0 }, { x: diag * 0.28, y: 0 }, fakeBox, 800, 0.92);
   assert.equal(s.isPinching, true, 'Should remain pinched inside hysteresis band');
 
-  // Move above release threshold (0.40) -> MUST release
-  s = detector.updateHand('Left', { x: 0, y: 0 }, { x: diag * 0.40, y: 0 }, fakeBox, 400);
+  // Scenario G: Move above release threshold (0.40) -> MUST release
+  s = detector.updateHand('Left', { x: 0, y: 0 }, { x: diag * 0.40, y: 0 }, fakeBox, 900, 0.92);
   assert.equal(s.isPinching, false, 'Should release above release threshold');
+  assert.equal(s.phase, 'open');
+
+  // Scenario H: Intentional sustained pinch again after release -> MUST activate again
+  detector.updateHand('Left', { x: 0, y: 0 }, { x: diag * 0.15, y: 0 }, fakeBox, 1000, 0.92);
+  s = detector.updateHand('Left', { x: 0, y: 0 }, { x: diag * 0.15, y: 0 }, fakeBox, 1000 + confirmWait, 0.92);
+  assert.equal(s.isPinching, true, 'Re-pinching after release must activate');
 });
 
 test('Left and right hands maintain independent pinch states', () => {
   const detector = new PinchDetector();
   const diag = fakeBox.diagonal;
+  const confirmWait = PINCH_CONFIG.CONFIRM_HOLD_MS + 15;
   detector.updateHand('Left', { x: 0, y: 0 }, { x: diag * 0.1, y: 0 }, fakeBox, 100);
-  detector.updateHand('Right', { x: 0, y: 0 }, { x: diag * 0.6, y: 0 }, fakeBox, 100);
+  detector.updateHand('Left', { x: 0, y: 0 }, { x: diag * 0.1, y: 0 }, fakeBox, 100 + confirmWait);
+  detector.updateHand('Right', { x: 0, y: 0 }, { x: diag * 0.6, y: 0 }, fakeBox, 100 + confirmWait);
   const st = detector.getState();
   assert.equal(st.Left.isPinching, true);
   assert.equal(st.Right.isPinching, false);
+});
+
+test('False-positive regression: tapping, moving, and sub-threshold overlaps never create strings', () => {
+  const engine = new BeamEngine();
+  engine.setViewport(1280, 720);
+  const detector = new PinchDetector();
+  const diag = fakeBox.diagonal;
+
+  // Rapid tapping on both hands (each tap < CONFIRM_HOLD_MS)
+  for (let t = 0; t < 1000; t += 100) {
+    const l = detector.updateHand('Left', { x: 200, y: 300 }, { x: 200 + diag * 0.14, y: 300 }, fakeBox, t, 0.95);
+    const r = detector.updateHand('Right', { x: 700, y: 300 }, { x: 700 + diag * 0.14, y: 300 }, fakeBox, t, 0.95);
+    const res = engine.update({ Left: l, Right: r }, t, 0.016);
+    assert.equal(res.createdBeam, null);
+
+    const lOpen = detector.updateHand('Left', { x: 220, y: 310 }, { x: 220 + diag * 0.45, y: 310 }, fakeBox, t + 50, 0.95);
+    const rOpen = detector.updateHand('Right', { x: 720, y: 310 }, { x: 720 + diag * 0.45, y: 310 }, fakeBox, t + 50, 0.95);
+    const res2 = engine.update({ Left: lOpen, Right: rOpen }, t + 50, 0.016);
+    assert.equal(res2.createdBeam, null);
+  }
+  assert.equal(engine.getBeams().length, 0, 'Tapping must never create beams');
+
+  // Brief two-hand stretch (< MIN_STRETCH_HOLD_MS) -> MUST NOT commit
+  const briefPinch = {
+    Left: { isPinching: true, phase: 'pinching', pinchConfidence: 0.9, distance: 0.1, pinchPoint: { x: 250, y: 360 }, lastChangedAt: 1000, lastSeenAt: 1100, active: true },
+    Right: { isPinching: true, phase: 'pinching', pinchConfidence: 0.9, distance: 0.1, pinchPoint: { x: 650, y: 360 }, lastChangedAt: 1000, lastSeenAt: 1100, active: true },
+  };
+  engine.update(briefPinch, 1100, 0.016);
+  briefPinch.Left.isPinching = false;
+  const briefCommit = engine.update(briefPinch, 1140, 0.016);
+  assert.equal(briefCommit.createdBeam, null, 'Sub-120ms stretch must NOT create a beam');
+  assert.equal(engine.getBeams().length, 0);
 });
 
 test('BeamEngine rejects too-short beams, creates valid beams, rejects duplicates, persists', () => {
@@ -111,7 +177,7 @@ test('BeamEngine rejects too-short beams, creates valid beams, rejects duplicate
   assert.equal(r.createdBeam, null);
   assert.equal(engine.getBeams().length, 0);
 
-  // Valid stretch (300px)
+  // Valid stretch (300px) held >= MIN_STRETCH_HOLD_MS
   pinch = {
     Left: { isPinching: true, distance: 0.1, pinchPoint: { x: 300, y: 360 }, lastChangedAt: 300, lastSeenAt: 400, active: true },
     Right: { isPinching: true, distance: 0.1, pinchPoint: { x: 600, y: 360 }, lastChangedAt: 300, lastSeenAt: 400, active: true },
@@ -139,18 +205,18 @@ test('BeamEngine rejects too-short beams, creates valid beams, rejects duplicate
   };
   engine.update(pinch, 850, 0.016);
   pinch.Left.isPinching = false;
-  r = engine.update(pinch, 950, 0.016);
+  r = engine.update(pinch, 1000, 0.016);
   assert.equal(r.createdBeam, null, 'Duplicate beam should be rejected');
   assert.equal(engine.getBeams().length, 1);
 
   // Second distinct beam -> allowed
   pinch = {
-    Left: { isPinching: true, distance: 0.1, pinchPoint: { x: 180, y: 200 }, lastChangedAt: 1000, lastSeenAt: 1100, active: true },
-    Right: { isPinching: true, distance: 0.1, pinchPoint: { x: 980, y: 200 }, lastChangedAt: 1000, lastSeenAt: 1100, active: true },
+    Left: { isPinching: true, distance: 0.1, pinchPoint: { x: 180, y: 200 }, lastChangedAt: 1100, lastSeenAt: 1150, active: true },
+    Right: { isPinching: true, distance: 0.1, pinchPoint: { x: 980, y: 200 }, lastChangedAt: 1100, lastSeenAt: 1150, active: true },
   };
-  engine.update(pinch, 1100, 0.016);
+  engine.update(pinch, 1150, 0.016);
   pinch.Left.isPinching = false;
-  r = engine.update(pinch, 1200, 0.016);
+  r = engine.update(pinch, 1300, 0.016);
   assert.ok(r.createdBeam);
   assert.equal(engine.getBeams().length, 2);
 
@@ -201,7 +267,7 @@ test('PluckDetector triggers on crossing, ignores stationary fingers, respects c
   };
   engine.update(p, 100, 0.016);
   p.Left.isPinching = false;
-  engine.update(p, 200, 0.016);
+  engine.update(p, 250, 0.016);
   const beams = engine.getBeams();
 
   const detector = new PluckDetector();
